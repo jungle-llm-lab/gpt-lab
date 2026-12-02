@@ -18,8 +18,18 @@
 2. 한글 한 글자가 3 byte인데 decode 후 원문이 복원되는 이유는 무엇인가?
     - 토큰을 합치는 과정에서 바이트가 변화하지 않으므로, 토큰이 합쳐졌든 합쳐지지 않았든 ID를 그대로 바이트로 치환하고, 이를 연결하여 utf-8로 바꾸면 한글이 다시 나온다.
 3. BPE 학습은 한 번 반복할 때 무엇을 고르고 어디에 기록하며, 언제 멈추는가?
-    - 한번 반복할 떄 가장 많이 나온 ID 쌍을 골라서, (id, 토큰)과 (토큰, id)를 각각 `self.id_to_token`, `self.token_to_id`에 기록한다.
+    - 한번 반복할 때 가장 많이 나온 ID 쌍을 골라서, (id, 토큰)과 (토큰, id)를 각각 `self.id_to_token`, `self.token_to_id`에 기록한다.
     - 합친 ID 쌍도 `self.merges`에 기록한다.
     - 정지 조건은 ids가 비었을 때, 각 쌍이 최대 1번까지만 나왔을 때이다.
 
 ## Day 3
+1. input과 target이 한 칸 차이인 이유는 무엇인가?
+    - 입력이 들어오면 바로 다음 토큰을 예측하는것이 목표이기 때문이다.
+2. stride를 max_length보다 작게 하면 샘플 수와 겹침이 어떻게 달라지는가?
+    - 샘플 수는 많아지는데, 극단적으로 stride가 1일 때 이전 데이터의 target 전체가 다음 데이터의 input이랑 겹칠 수 있다.
+3. token embedding과 position embedding은 각각 무엇을 표현하는가?
+    - token embedding은 각 토큰이 가지는 의미를 나타낸다.
+    - position embedding은 attention에서 토큰의 의미 정보만으로는 부족하므로 token embedding에 더하여 순서 정보를 추가하는 역할을 한다.
+
+## Day 4
+(여기에 질문 입력)
