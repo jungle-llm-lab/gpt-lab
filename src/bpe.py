@@ -11,6 +11,7 @@ train은 이 두 함수로 "가장 자주 붙어 나오는 pair를 새 token으�
 """
 import json
 from pathlib import Path
+from collections import Counter
 
 PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN = "<pad>", "<unk>", "<bos>", "<eos>"
 SPECIAL_TOKENS = [PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN]
@@ -29,6 +30,13 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
+    """
+    counts = {}
+    for i in ids:
+        counts[i] = counts.get(i,0) + 1
+    return counts
+    """
+    return dict(Counter(list(zip(ids, ids[1:]))))
     raise NotImplementedError("get_pair_counts를 구현하세요.")
 
 
@@ -45,6 +53,21 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
+    first_ids = pair[0]
+    second_ids = pair[1]
+    copy_ids = []
+    i = 0
+    while(len(ids)-1>i):
+        if (ids[i] == first_ids):
+            if(ids[i+1]== second_ids):
+                copy_ids.append(new_id)
+                i+=2
+                continue
+        copy_ids.append(ids[i])
+        i+=1
+    if (i != len(ids)):
+        copy_ids.append(ids[-1])
+    return copy_ids
     raise NotImplementedError("merge_pair를 구현하세요.")
 
 
@@ -96,8 +119,18 @@ class BPETokenizer:
         self._init_special_tokens()
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
-        return self
+            counts = get_pair_counts(ids)
+            max_token = max(counts, key=lambda p : (counts[p], -p[0], -p[1]))
+            if (counts[max_token] < 2):
+                return self
+            vocab_num = len(self.id_to_token)
+            self.id_to_token[vocab_num] = self.id_to_token[max_token[0]] + self.id_to_token[max_token[1]]
+            self.token_to_id[self.id_to_token[max_token[0]] + self.id_to_token[max_token[1]]] = vocab_num
+            self.merges += [(max_token[0],max_token[1])]
+            ids = merge_pair(ids,max_token,vocab_num)
+        return self    
+        raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+        
 
     def save(self, path):
         path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
