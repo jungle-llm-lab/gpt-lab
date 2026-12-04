@@ -54,3 +54,13 @@
 4. transpose 후 view 전에 contiguous()가 필요한 이유는 무엇인가?
     - 텐서를 transpose 한 이후에는 메모리를 읽는 방식이 연속적이지 않게 된다.
     - view는 메모리 순서대로 shape를 바꾸는 함수이므로 contiguous()로 메모리를 재배치 해줘야 한다.
+
+## Day 6
+1. LayerNorm은 어떤 값들을 묶어 평균과 분산을 계산하며, 그 이유는 무엇인가?
+    - 입력 x의 평균과 분산을 C 축으로 묶는다.
+    - 이렇게 하면 attention과 FFN에 들어가는 값의 스케일을 안정시킬 수 있다.
+2. attention과 FeedForward 중 token 사이 정보를 섞는 모듈은 무엇인가?
+    - attention 모듈이 정보를 섞는다. FeedForward 모듈은 각 토큰을 독립적으로 처리한다.
+3. shortcut(residual) 연결에서 입력과 변환 결과가 같은 표현 크기를 가져야 하는 이유는 무엇인가?
+    - 이 연결은 텐서 원소별 덧셈이므로, (B, T, C) shape를 그대로 유지해야 한다.
+    - 숏컷 연결은 깊은 모델의 gradient 소실 문제를 막으려고 하는 것이다.
