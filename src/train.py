@@ -40,7 +40,10 @@ def calc_loss_batch(input_batch, target_batch, model, device):
              vocab_size=200이면 ln(200) ≈ 5.3. 크게 다르면 펼치는 순서를 의심하세요.
     """
     input_batch, target_batch = input_batch.to(device), target_batch.to(device)
-    raise NotImplementedError("calc_loss_batch를 구현하세요.")
+    logit_batch = model(input_batch)
+    logit_flat = logit_batch.flatten(0, 1)
+    target_flat = target_batch.flatten()
+    return torch.nn.functional.cross_entropy(logit_flat, target_flat)
 
 
 def calc_loss_loader(data_loader, model, device, num_batches=None):
