@@ -118,7 +118,10 @@ class GPTModel(nn.Module):
         - 위치 인덱스는 0..T-1입니다. 입력과 같은 device에 만들어야 GPU에서 오류가 나지 않습니다.
         - logits는 softmax 전 점수입니다. loss는 train.py의 calc_loss_batch에서 계산합니다.
         """
-        raise NotImplementedError("GPTModel.forward를 구현하세요.")
+        
+        x = self.tok_emb(in_idx) + self.pos_emb(torch.arange(in_idx.shape[1],device=in_idx.device))
+        return self.out_head(self.final_norm(self.trf_blocks(self.drop_emb(x))))
+        
 
 
 def generate_text_simple(model, idx, max_new_tokens, context_size):
@@ -137,4 +140,9 @@ def generate_text_simple(model, idx, max_new_tokens, context_size):
     생성 중에는 gradient가 필요 없으므로 torch.no_grad()로 감쌉니다.
     temperature/top-k를 붙인 확장판은 train.py의 generate()로 제공됩니다.
     """
-    raise NotImplementedError("generate_text_simple을 구현하세요.")
+    with torch.no_grad():
+        for i in range(max_new_tokens):
+            logit = model(idx[:,-context_size:])[:,-1,:]
+            next_id = torch.argmax(logit, dim = -1, keepdim=True)
+            idx = torch.cat((idx,next_id),dim= -1,)
+    return idx
