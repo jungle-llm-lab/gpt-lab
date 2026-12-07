@@ -4,9 +4,9 @@
 
 ## 0. 반·팀원
 
-| 반 | 팀명 | 팀원 | 구현·리뷰 방식 |
-|---|---|---|---|
-| | | | |
+| 반   | 팀명  | 팀원  | 구현·리뷰 방식 |
+| --- | --- | --- | -------- |
+| 301 | 7   |     |          |
 
 ---
 
@@ -18,16 +18,23 @@ text -> token -> Dataset -> attention -> GPT -> loss·classification이 어떻�
 ```text
 text
 -> UTF-8 bytes / BPE token IDs
--> next-token Dataset (input, target)        (B, T) / (B, T)
--> tok_emb + pos_emb                         (B, T, C)
--> causal multi-head self-attention          (B, H, T, T) -> (B, T, C)
--> TransformerBlock x N                      (B, T, C)
--> final_norm -> out_head                    (B, T, V)
+-> next-token Dataset (input, target)        (2, 8) / (2, 8)
+-> tok_emb + pos_emb                         (2, 8, 32)
+-> causal multi-head self-attention          (2, 4, 8, 8) -> (2, 8, 32)
+-> TransformerBlock x N                      (2, 8, 32)
+-> final_norm -> out_head                    (2, 8, 300)
 -> cross entropy loss / 다음 token 생성
--> out_head 교체 -> 마지막 non-pad 위치 logits (B, 2)
+-> out_head 교체 -> 마지막 non-pad 위치 logits (2, 2)
 ```
 
-설명:
+설명
+1. 텍스트를 utf-8 바이트로 인코딩하고, BPE 토크나이저를 통해 토큰 ID가 들어있는 리스트로 바뀐다.
+2. context_length = 32이라 토큰 32개짜리 (입력, 타겟) 학습 데이터셋이 만들어진다.
+3. 토큰 임베딩과 위치 임베딩을 broadcast 덧셈하여 입력 임베딩을 구한다.
+4. head를 분리하고 어텐션 점수 계산 후, mask를 씌우고 softmax를 계산한 뒤 head를 합친다.
+5. 입력 임베딩이 N개의 트랜스포머 블록을 거치고, 나온 출력을 마지막으로 정규화하여 최종 logit을 구한다.
+6. logit에서 확률을 뽑아내고, 손실을 구한 다음 파라미터를 갱신한다.
+7. out_head를 감성 분류용으로 바꿀 수 있고, 이때는 토큰의 길이가 가변이므로 마지막 위치가 아니라 마지막 "non-pad" 위치를 봐야 한다.
 
 ---
 
@@ -36,19 +43,50 @@ text
 판단한 지점과 틀리기 쉬운 부분을 씁니다.
 
 ### 2.1 BPE (`get_pair_counts`, `merge_pair`, `train`)
+`max` 함수로 가장 작은 토큰 ID를 뽑아낼 때 토큰 ID의 부호를 반전시키기
 ### 2.2 Dataset (`GPTDatasetV1`)·Embedding
+데이터셋 구축할 때 범위를 벗어나면 더 이상 처리하지 않기
 ### 2.3 Attention (single-head, causal multi-head)
+- `torch.masked_fill` 함수의 결과를 텐서에 새로 대입하기
+- head 분리/결합할 때 텐서 전치하기 및 `contiguous()`로 메모리에 다시 쓰기
 ### 2.4 Block·GPT (LayerNorm, FeedForward, TransformerBlock, GPTModel, `calc_loss_batch`, generation)
+- 임베딩 처리할 때 장치 설정 안 꼬이게 하기
+- 텍스트 생성하는 함수에서 `context_size`만큼 잘라서 처리하기
 ### 2.5 분류 (`prepare_for_classification`, `last_token_logits`)
+- 파라미터 얼리고 녹이는 구간 제대로 파악하기
+- 분류할 때는 생성할 때와 다르게 마지막 non-pad 토큰의 위치를 계산하여 적용하기
+	- 단, 모든 토큰이 pad이면 0번을 사용
 
 ---
 
 ## 3. 검증 결과
 
-- 전체 테스트 결과 (`python tools/selfcheck.py --all`):
-- 초기 loss와 `ln(vocab_size)` 비교: ____ vs ____
-- causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험):
-- tiny-batch overfit: 초기 loss ____ -> 최종 loss ____ (____ step)
+- 전체 테스트 결과 (`python tools/selfcheck.py --all`): 84개 모두 통과
+- 초기 loss와 `ln(vocab_size)` 비교: 6.012 vs 5.704, ln(300)
+- causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험)
+```
+weight shape (B, H, T, T): (1, 2, 5, 5)
+
+causal_mask=True  (head 0) — 상삼각이 0이어야 합니다
+tensor([[1.0000, 0.0000, 0.0000, 0.0000, 0.0000],
+        [0.4320, 0.5680, 0.0000, 0.0000, 0.0000],
+        [0.4480, 0.2830, 0.2690, 0.0000, 0.0000],
+        [0.2280, 0.2320, 0.2770, 0.2630, 0.0000],
+        [0.1510, 0.2340, 0.2700, 0.2310, 0.1140]], grad_fn=<RoundBackward1>)
+
+causal_mask=False (head 0) — 미래 위치도 봅니다
+tensor([[0.1950, 0.2490, 0.1890, 0.2140, 0.1550],
+        [0.1740, 0.2280, 0.2240, 0.2110, 0.1640],
+        [0.2180, 0.1380, 0.1310, 0.1610, 0.3520],
+        [0.1810, 0.1840, 0.2200, 0.2080, 0.2060],
+        [0.1510, 0.2340, 0.2700, 0.2310, 0.1140]], grad_fn=<RoundBackward1>)
+
+두 결과의 마지막 줄은 대각선을 가리지 않았으므로 똑같은 값이 나오는게 정상
+
+"AssertionError: 미래 token을 바꿨더니 과거 출력이 변했습니다. 정보 누출이 있습니다."
+최종적으로 위 메시지가 나오지 않았으므로 미래 token 변경 테스트 성공
+```
+- tiny-batch overfit: 초기 loss 5.6743 -> 최종 loss 0.0042 (150 step)
 
 ---
 
@@ -56,27 +94,43 @@ text
 
 완료하지 못한 규모는 중단한 위치, 실행 환경, 확인한 결과를 기록합니다.
 
-| 규모 | vocab | context | parameter 수 | step | 실행 범위 | train loss 변화 | validation loss 변화 |
-|---|---:|---:|---:|---:|---|---|---|
-| Smoke | 300 | 32 | | | | | |
-| Light | 1000 | 64 | | | | | |
-| Basic | 3000 | 128 | | | | | |
+| 규모    | vocab | context | parameter 수 | step | 실행 범위 | train loss 변화  | validation loss 변화 |
+| ----- | ----: | ------: | ----------: | ---: | ----- | -------------- | ------------------ |
+| Smoke |   300 |      32 |      140160 |   67 | 완료    | 5.750 -> 4.556 | 5.802 -> 4.434     |
+| Light |  1000 |      64 |      660224 |  800 | 완료    | 7.094 -> 5.459 | 7.063 -> 5.632     |
+| Basic |  3000 |     128 |     2954112 |  784 | 완료    | 8.161 -> 6.741 | 8.162 -> 6.805     |
 
-- 실행 환경 (로컬 CPU / Colab GPU 등):
-- loss curve: (이미지 첨부)
-- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과):
-- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch):
-- 감성 분류 loss, 관찰 정확도, 예측 예시:
+- 실행 환경 (로컬 CPU / Colab GPU 등)
+	- NVIDIA RTX 4070 Laptop, torch 2.15.0-cu132
+	- BPE 학습 및 인코딩은 CPU에서 진행하여 각각 878초, 380초 소요
+- loss curve
+![loss_basic](./fig/loss_basic.png)
+- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과)
+	- 입력: 이 영화는
+	- 생성 방식: greedy
+	- 결과: 이 영화는 **잘의 미화가 다만이면 이러지게 한다. 이러지지 않는가 나다, 영화.. 이러운영화.. 이러지. 아가는 드라마. 이지... 정말. 이러운건 다가**
+- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch)
+    - backbone Light, train 4,000 / val 800, max_length 64, 3 epoch
+- 감성 분류 loss, 관찰 정확도, 예측 예시
+```
+Train/Val loss: 0.562 / 0.714
+Training accuracy: 76.25% | Validation accuracy: 58.75%
+정답 부정 | 예측 긍정 | 개재미없다. 감독의 연출력의 한계
+정답 긍정 | 예측 긍정 | 이제서야 보게된 대 명작 연출미가 정말 훌륭하다!!!!!!!!
+정답 부정 | 예측 긍정 | 소주미라클을 만들어라
+정답 긍정 | 예측 긍정 | 귀여운 캐릭터들도 많이 나와서 보러 가야 겠어요..
+정답 부정 | 예측 부정 | 블랙 코미디가 싫어요.
+```
 
 ---
 
 ## 5. 오류와 해결
 
-| 증상 (오류 메시지) | 최소 입력 | 실제 tensor 상태·실패한 불변조건 | 원인 | 수정 후 검증 |
-|---|---|---|---|---|
-| (Day 4) `AssertionError: 미래 token을 바꿨더니 과거 출력이 변했습니다. 정보 누출이 있습니다.` 예외 없이 테스트만 실패 | `test_changing_future_does_not_change_past`: 뒤쪽 token 4, 5번만 바꾼 두 입력 | 0~3번 위치 출력이 달라짐. "과거 출력은 미래 token에 의존하지 않는다"는 causal 불변조건이 깨짐 | `attn_scores.masked_fill(mask, -torch.inf)`의 반환값을 대입하지 않음. `masked_fill`은 새 텐서를 반환하므로 원본 score에는 mask가 적용되지 않음 | 반환값을 대입하거나 in-place 방식으로 바꾼 뒤 Day 4 selfcheck 통과 |
-| (Day 4) `IndexError: The shape of the mask [3, 3] at index 0 does not match the shape of the indexed tensor [1, 3, 3] at index 0`. 노트북 traceback은 엉뚱한 줄을 가리킴 | score `(1, 3, 3)`, causal mask `(3, 3)` | bool 인덱싱 `attn_scores[mask]`는 mask를 **앞쪽 축** `(B, T)`에 맞춤. B ≠ T라서 shape 불일치 | mask가 마지막 두 축 `(T, T)`에 맞아야 하는데 앞 축부터 정렬됨. traceback 줄 불일치는 파일 수정 후 커널이 옛 코드 객체로 줄 번호를 보고했기 때문 | `attn_scores[..., mask] = -torch.inf`로 수정. `(2,3,3)`, `(2,4,3,3)`에서 shape 확인, `masked_fill` 결과와 `torch.equal` → True. Day 4 selfcheck 통과 |
-| (Day 6) **오류 메시지 없음.** `test_model.py` 13개가 모두 통과했지만 블록 계산이 틀림 | emb_dim=8, T=4, n_heads=2, drop_rate=0. FFN 가중치를 모두 0으로 만든 `TransformerBlock` | FFN 출력이 0이면 블록 출력은 `x + att(norm1(x))`여야 함. 실제로는 `out == x`가 True여서 attention 결과가 출력에서 사라짐 | FFN 경로의 shortcut으로 attention residual 결과가 아니라 **블록 입력 x**를 더함. "각 경로 직전의 x"를 블록 전체의 입력으로 잘못 해석 | 경로마다 `shortcut = x`를 다시 저장하도록 수정. 같은 데모에서 `out == x` False, `out == x + att(norm1(x))` True. Day 6 selfcheck 13 passed |
+| 증상 (오류 메시지)                                                                                                                                                  | 최소 입력                                                                         | 실제 tensor 상태·실패한 불변조건                                                                      | 원인                                                                                                             | 수정 후 검증                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| (Day 4) `AssertionError: 미래 token을 바꿨더니 과거 출력이 변했습니다. 정보 누출이 있습니다.` 예외 없이 테스트만 실패                                                                            | `test_changing_future_does_not_change_past`: 뒤쪽 token 4, 5번만 바꾼 두 입력          | 0~3번 위치 출력이 달라짐. "과거 출력은 미래 token에 의존하지 않는다"는 causal 불변조건이 깨짐                              | `attn_scores.masked_fill(mask, -torch.inf)`의 반환값을 대입하지 않음. `masked_fill`은 새 텐서를 반환하므로 원본 score에는 mask가 적용되지 않음 | 반환값을 대입하거나 in-place 방식으로 바꾼 뒤 Day 4 selfcheck 통과                                                                                         |
+| (Day 4) `IndexError: The shape of the mask [3, 3] at index 0 does not match the shape of the indexed tensor [1, 3, 3] at index 0`. 노트북 traceback은 엉뚱한 줄을 가리킴 | score `(1, 3, 3)`, causal mask `(3, 3)`                                       | bool 인덱싱 `attn_scores[mask]`는 mask를 **앞쪽 축** `(B, T)`에 맞춤. B ≠ T라서 shape 불일치               | mask가 마지막 두 축 `(T, T)`에 맞아야 하는데 앞 축부터 정렬됨. traceback 줄 불일치는 파일 수정 후 커널이 옛 코드 객체로 줄 번호를 보고했기 때문                 | `attn_scores[..., mask] = -torch.inf`로 수정. `(2,3,3)`, `(2,4,3,3)`에서 shape 확인, `masked_fill` 결과와 `torch.equal` → True. Day 4 selfcheck 통과 |
+| (Day 6) **오류 메시지 없음.** `test_model.py` 13개가 모두 통과했지만 블록 계산이 틀림                                                                                               | emb_dim=8, T=4, n_heads=2, drop_rate=0. FFN 가중치를 모두 0으로 만든 `TransformerBlock` | FFN 출력이 0이면 블록 출력은 `x + att(norm1(x))`여야 함. 실제로는 `out == x`가 True여서 attention 결과가 출력에서 사라짐 | FFN 경로의 shortcut으로 attention residual 결과가 아니라 **블록 입력 x**를 더함. "각 경로 직전의 x"를 블록 전체의 입력으로 잘못 해석                 | 경로마다 `shortcut = x`를 다시 저장하도록 수정. 같은 데모에서 `out == x` False, `out == x + att(norm1(x))` True. Day 6 selfcheck 13 passed                   |
 
 ---
 
@@ -97,6 +151,7 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
 
 ## 7. 회고
 
-- 이해한 개념:
-- 남은 질문:
-- 다시 구현할 때 확인할 것:
+- 이해한 개념: BPE tokenize, (Q, K, V) embedding, attention, transformer, GPT model
+- 남은 질문: post-LN으로 구현한 모델에서 pre-LN보다 gradient 차이가 언제 의미있게 벌어지는가?
+- 다시 구현할 때 확인할 것: device.to로 장치를 옮길 때 이미 등록된 파라미터와 잘 맞춰서 장치 간 충돌이 없게 하기
+
