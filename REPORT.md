@@ -128,7 +128,7 @@ shape는 외울 대상이 아니라 각 단계가 맞게 동작하는지 확인�
   - greedy는 "있는건가"를 되풀이한다. 샘플링하면 반복은 사라지지만 단어 조각이 남는다. 반복은 고르는 방법의 문제이고, 단어 조각은 학습량 부족(val loss 5.6, 시작값 6.9)으로 본다. `�`는 한글 3 byte 중 일부만 생성된 경우다.
 - 감성 분류 실행 조건:
   - Smoke backbone: train 2,000 / val 500 리뷰, max_length 32, 2 epoch, 학습 parameter 50,050 / 121,090
-  - Light backbone (`light_ckpt.pth`): train 4,000 / val 800 리뷰, max_length 64, batch 16, 3 epoch, AdamW(lr 5e-4, weight_decay 0.1), 학습 parameter 198,402 / 532,482
+  - Light backbone (사전학습 `light_ckpt.pth` 위에서 분류 학습. 아래는 분류 학습 조건): train 4,000 / val 800 리뷰, max_length 64, batch 16, 3 epoch, AdamW(lr 5e-4, weight_decay 0.1), 학습 parameter 198,402 / 532,482
 - 감성 분류 loss, 관찰 정확도, 예측 예시:
   - Smoke: val 정확도 49.7%. 전부 긍정으로 예측했고 loss가 ln 2 ≈ 0.69 근처에 머물러 찍는 수준이다.
   - Light: train loss 0.723 → 0.566, val loss 0.748 → 0.743 (최저 0.672, step 300). 정확도 (train / val)는 epoch 1 57.5% / 56.25%, epoch 2 63.75% / **58.13%**, epoch 3 77.5% / 56.56%. epoch 3에서 train만 오르고 val은 내려가 과적합이 보인다. 평가는 일부 batch로 했다.

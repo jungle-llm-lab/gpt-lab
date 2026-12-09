@@ -1,5 +1,5 @@
 # KV cache가 성립하는 조건 확인: token을 하나 붙여도 앞 위치의 K·V가 그대로인가 (Light checkpoint).
-# 실행: gpt-lab-v2 폴더에서 python presentation/scripts/kv_check.py
+# 실행: 저장소 루트에서 python presentation/scripts/kv_check.py
 import sys, torch
 sys.path.insert(0, "src")
 from model import GPTModel
