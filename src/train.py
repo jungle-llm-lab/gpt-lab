@@ -8,6 +8,7 @@ GPT 사전 학습 유틸리티.  (교재 5장, 부록 D.3)
            save_checkpoint, load_checkpoint
 """
 import matplotlib.pyplot as plt
+import torch.nn.functional as F
 import torch
 
 try:
@@ -40,7 +41,11 @@ def calc_loss_batch(input_batch, target_batch, model, device):
              vocab_size=200이면 ln(200) ≈ 5.3. 크게 다르면 펼치는 순서를 의심하세요.
     """
     input_batch, target_batch = input_batch.to(device), target_batch.to(device)
-    raise NotImplementedError("calc_loss_batch를 구현하세요.")
+    
+    logits = model(input_batch)
+    B, T ,V = logits.shape
+    N = B * T
+    return F.cross_entropy(logits.view(N,V),target_batch.view(N))
 
 
 def calc_loss_loader(data_loader, model, device, num_batches=None):

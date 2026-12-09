@@ -120,6 +120,8 @@ class BPETokenizer:
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
         while len(self.id_to_token) < self.vocab_size:
             counts = get_pair_counts(ids)
+            if counts is None :
+                return self
             max_token = max(counts, key=lambda p : (counts[p], -p[0], -p[1]))
             if (counts[max_token] < 2):
                 return self
@@ -128,6 +130,7 @@ class BPETokenizer:
             self.token_to_id[self.id_to_token[max_token[0]] + self.id_to_token[max_token[1]]] = vocab_num
             self.merges += [(max_token[0],max_token[1])]
             ids = merge_pair(ids,max_token,vocab_num)
+
         return self    
         raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
         

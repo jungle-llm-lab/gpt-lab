@@ -37,8 +37,8 @@ class LayerNorm(nn.Module):
         - 분산은 unbiased=False (편향 분산)를 씁니다. nn.LayerNorm과 수치를 맞추기 위함입니다.
         - `return x`로 두면 shape 테스트는 통과하지만 평균/표준편차 테스트에서 잡힙니다.
         """
-        raise NotImplementedError("LayerNorm.forward를 구현하세요.")
-
+        out = self.scale * (x - torch.mean(x, dim=-1,keepdim= True)) / torch.sqrt(torch.var(x,unbiased=False,dim=-1,keepdim=True) + self.eps) + self.shift
+        return out
 
 class GELU(nn.Module):
     """[제공] 교재 4.3의 tanh 근사 GELU. ReLU와 달리 음수 입력에도 작은 기울기가 남습니다."""
@@ -57,7 +57,8 @@ class FeedForward(nn.Module):
         #
         # 각 token 벡터를 독립적으로 4배 크기로 확장하고, 비선형 변환한 뒤, 원래 크기로 줄입니다.
         # 활성화 함수를 빼면 두 Linear가 하나의 선형 변환이 되어 비선형성 테스트에서 잡힙니다.
-        raise NotImplementedError("FeedForward.__init__에서 self.layers를 정의하세요.")
+        emb_dim = cfg["emb_dim"]
+        self.layers = nn.Sequential(nn.Linear(emb_dim,emb_dim * 4),GELU(),nn.Linear(emb_dim*4,emb_dim))
 
     def forward(self, x):
         return self.layers(x)
@@ -85,7 +86,13 @@ class TransformerBlock(nn.Module):
         각 경로에 들어가기 직전의 x를 shortcut으로 보관했다가 마지막에 더합니다.
         shortcut을 빼도 shape 테스트는 통과하지만 residual 테스트에서 잡힙니다.
         """
-        raise NotImplementedError("TransformerBlock.forward를 구현하세요.")
+        shortcut = x
+        x = self.drop_shortcut(self.att(self.norm1(x))) + shortcut
+
+        shortcut = x
+        x = self.drop_shortcut(self.ff(self.norm2(x))) + shortcut
+        return x
+
 
 
 class GPTModel(nn.Module):
@@ -111,7 +118,10 @@ class GPTModel(nn.Module):
         - 위치 인덱스는 0..T-1입니다. 입력과 같은 device에 만들어야 GPU에서 오류가 나지 않습니다.
         - logits는 softmax 전 점수입니다. loss는 train.py의 calc_loss_batch에서 계산합니다.
         """
-        raise NotImplementedError("GPTModel.forward를 구현하세요.")
+        
+        x = self.tok_emb(in_idx) + self.pos_emb(torch.arange(in_idx.shape[1],device=in_idx.device))
+        return self.out_head(self.final_norm(self.trf_blocks(self.drop_emb(x))))
+        
 
 
 def generate_text_simple(model, idx, max_new_tokens, context_size):
@@ -130,4 +140,9 @@ def generate_text_simple(model, idx, max_new_tokens, context_size):
     생성 중에는 gradient가 필요 없으므로 torch.no_grad()로 감쌉니다.
     temperature/top-k를 붙인 확장판은 train.py의 generate()로 제공됩니다.
     """
-    raise NotImplementedError("generate_text_simple을 구현하세요.")
+    with torch.no_grad():
+        for i in range(max_new_tokens):
+            logit = model(idx[:,-context_size:])[:,-1,:]
+            next_id = torch.argmax(logit, dim = -1, keepdim=True)
+            idx = torch.cat((idx,next_id),dim= -1,)
+    return idx

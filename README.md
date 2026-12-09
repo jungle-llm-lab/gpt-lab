@@ -1,117 +1,183 @@
-# 과제 - mini GPT LLM 구현
+# head는 정말 서로 다른 것을 볼까?
 
-PyTorch 기본 모듈로 작은 GPT 계열 언어 모델을 구현하며 대규모 언어 모델(LLM)의 기본 개념과 동작 원리를 이해하는 교육용 과제입니다.
+> multi-head attention은 "head마다 다른 관계를 본다"고 설명한다.
+> 그런데 loss에는 "head끼리 달라라"는 항이 없다. 정말 그런지 우리 mini-GPT에서 재 봤다.
 
-목표는 자연스러운 문장 생성이나 분류 정확도 경쟁이 아닙니다. 다음 흐름을 코드와 실험으로 연결하고, 각 구성 요소가 왜 필요한지 설명하는 것이 목표입니다.
+**결론 한 줄:** 다름은 구조가 보장하지 않는다. 작게 덜 학습된 모델에서는 head가 겹쳤고, 더 크게·더 학습한 모델에서는 **마지막 블록부터** 중요한 head가 갈리기 시작했다. 업계는 이 겹침을 이용해 K·V를 나눠 쓰고(GQA), 그 이득은 생성 때 KV cache에서 나온다.
+
+---
+
+## 1. 질문: 왜 의심했나
 
 ```text
-text -> BPE token -> next-token Dataset -> embedding
-     -> causal self-attention -> TransformerBlock x N -> logits -> loss / generation
-     -> out_head 교체 -> 마지막 non-pad 위치 -> 감성 분류
+x (B, T, C) → Q, K, V (B, T, C)
+            → view (B, T, H, D) → transpose → (B, H, T, D)     C = H × D
+            → head마다 score (T, T) → softmax → V를 섞음
+            → 다시 합쳐 (B, T, C)
 ```
 
-세부 과제 안내는 함께 배포된 과제 문서 「과제 - GPT LLM 구현」을 먼저 읽으세요.
+- head를 나누는 것은 `view`와 `transpose`뿐이다. head마다 다른 일을 하라는 코드는 없다.
+- head를 다르게 만드는 것은 **무작위 초기값 하나**뿐이다. 모든 head를 같은 값으로 시작하면 같은 기울기를 받아 끝까지 같다.
+- 그래서 "다른 관계를 본다"는 **보장이 아니라 기대**다. 실제로 그런지는 재 봐야 안다.
 
-## 빠른 시작
+**용어:** head 하나는 두 가지 일을 한다.
+- **QK** (`W_query`, `W_key`): 어디를 볼지 정한다 → attention pattern
+- **OV** (`W_value`, `out_proj`): 본 곳에서 무엇을 가져올지 정한다
 
-```bash
-conda create -n gpt-lab python=3.12 -y
-conda activate gpt-lab
-pip install -r requirements.txt
-python download_data.py
+head가 다르면 **specialization**(기능 분화), 겹치면 **redundancy**(중복)라고 한다.
 
-python tools/selfcheck.py --day 1
+---
+
+## 2. 어떻게 쟀나
+
+| 측정 | 방법 | 보는 것 |
+|---|---|---|
+| ① head 끄기 | head 하나의 출력을 0으로 만들고 val loss가 몇 % 오르는지 | 그 head가 **실제로 쓰이나** |
+| ② 같은 곳을 보나 | 두 head가 같은 token에 비율을 얼마나 함께 주는지 (cosine 유사도) | head끼리 **겹치나** |
+| ③ attention 그림 | 같은 예문에서 head별 attention 행렬을 나란히 그림 | 눈으로 보이는 차이 |
+| ④ head 수 바꾸기 | Light에서 `n_heads`만 1·2·4·8로 바꿔 학습 (C=128 고정) | head가 많으면 좋아지나 |
+
+**②를 그림으로 보면:**
+
+![유사도를 재는 방법](presentation/img/cosine_explained.png)
+
+- 같은 token("다")이 앞을 볼 때, head 1과 head 3은 둘 다 "재미있"에 몰린다 → 유사도 **0.97**
+- head 1과 head 5는 서로 다른 token("재미있" / "고")을 본다 → 유사도 **0.02**
+- 이것을 모든 위치, 모든 head 쌍에 대해 평균하면 Light **0.77**, Basic **0.41**이다.
+
+②는 "다르게 생겼나"만 본다. 다르게 생겨도 둘 다 쓸모없을 수 있으니 ①로 "실제로 쓰이나"를 따로 본다.
+
+**비교한 모델**
+
+| | Light | Basic |
+|---|---|---|
+| 구조 | 2층, 4 head, C=128, context 64 | 4층, 6 head, C=192, context 128 |
+| parameter | 660,224 | 2,954,112 |
+| 학습 | 10만 자, 5 epoch, CPU 34초 | 150만 자, 20 epoch 중 val 최저인 epoch 15, GPU(GTX 1650 Ti) 약 6분 |
+| val loss | 5.63 (ln 1000 = 6.91에서 시작) | 5.45 (ln 3000 = 8.01에서 시작) |
+
+vocab 크기가 달라 두 모델의 loss 숫자는 직접 비교하지 않는다.
+
+---
+
+## 3. 결과: Light는 겹치고, Basic은 마지막 블록에서 갈렸다
+
+![Light vs Basic 나란히 비교](presentation/img/heads_side_by_side.png)
+
+| 핵심 지표 | Light (덜 학습) | Basic (더 학습) |
+|---|---|---|
+| head 하나 끄기, 가장 큰 영향 | +0.06% (잡음 ±0.04%와 비슷) | **+0.23%** (block 3 · head 5) |
+| 같은 블록 안 head 중요도 차이 | 거의 없음 | block 3에서 **약 7배** (+0.03% ~ +0.23%) |
+| 블록 attention 전체 끄기 | +0.26%, +0.12% | 앞 블록 −0.03% ~ +0.21%, **block 3: +0.81%** |
+| head끼리 평균 유사도 | **0.77** (많이 겹침) | **0.41** |
+
+- **Light:** head를 꺼도, 블록의 attention을 통째로 꺼도 loss가 거의 안 오른다. head가 겹치는 것보다 먼저, **이 모델은 attention 자체를 거의 쓰지 않는다.**
+- **Basic:** 앞 블록은 여전히 attention을 거의 안 쓰지만, **마지막 블록에서는 중요한 head와 덜 중요한 head가 갈린다.**
+- **그림 아래쪽 (Basic block 3):** head 1·3은 "재미있" 뒤의 token들이 거의 다 "재미있"을 본다. 감성을 가르는 단어를 붙잡는 것처럼 보인다. 예문 하나에서 본 것이라 "그렇게 보인다"까지만 말한다.
+
+→ 더 학습하면 **attention이 실제로 쓰이기 시작하고, 쓰이는 곳에서 head의 역할이 갈린다.** 다름은 구조가 아니라 학습이 만든다.
+
+---
+
+## 4. head 수만 바꾸면? (Light)
+
+| H (head 폭 D) | seed 42 | seed 0 | 평균 val loss |
+|---|---|---|---|
+| 1 (128) | 5.4165 | 5.4646 | 5.441 |
+| 2 (64) | 5.4105 | 5.4627 | 5.437 |
+| 4 (32) | 5.4064 | 5.4584 | 5.432 |
+| 8 (16) | 5.4109 | 5.4587 | 5.435 |
+
+- parameter 수는 모두 같다 (660,224). head를 나눠도 weight 크기는 그대로다.
+- head 수에 따른 차이(0.01)가 seed에 따른 차이(0.05)보다 5배 작다. **차이 없음**으로 본다.
+
+---
+
+## 5. 현업 연결: 겹치니까 K·V를 나눠 쓴다
+
+연구에서도 상당수 head는 잘라도 성능이 거의 떨어지지 않았다 (Michel 외 2019, Voita 외 2019). 업계는 이 겹침을 이용한다.
+
+| 방식 | Q head | K·V head |
+|---|---|---|
+| MHA (우리 코드) | H개 | H개 |
+| MQA (2019) | H개 | 1개 |
+| **GQA** (2023, Llama 2 70B·Llama 3 등) | H개 | G개 (그룹마다 1벌) |
+| MLA (DeepSeek-V2) | H개 | 압축한 벡터 하나 |
+
+- Q는 head마다 그대로라 **어디를 보나는 head마다 다를 수 있다.** 그룹 안에서 공유하는 것은 K·V다.
+- 기존 모델을 바꿀 때는 그룹의 K·V weight를 평균해 합친 뒤 사전학습의 약 5%만큼 더 학습한다 (uptraining).
+- 학습 계산량은 거의 그대로다. score (B, H, T, T)는 Q head 수만큼 그대로 있기 때문이다.
+
+**이득은 생성 때 KV cache에서 나온다.** 생성할 때 앞 token의 K·V를 다시 계산하지 않으려고 저장해 두는 것이 KV cache다.
+
+| Llama 2 70B (80층, head 폭 128, 16bit) | token 하나당 | 4,096 token 대화 하나 |
+|---|---|---|
+| MHA라면 (K·V head 64개) | 2.6MB | 약 10.7GB |
+| GQA (K·V head 8개, 실제 설정) | 0.33MB | 약 1.3GB |
+
+같은 GPU로 동시에 처리하는 대화 수가 늘고, 생성이 빨라지고, 더 긴 context를 쓸 수 있다.
+
+---
+
+## 6. 확인: KV cache는 왜 맞는 계산인가
+
+"위치 정보를 더하는데 앞 token의 K·V를 재사용해도 되나?"를 우리 모델에서 확인했다 (`presentation/scripts/kv_check.py`).
+
+| 상황 | 앞 위치의 K·V |
+|---|---|
+| token을 하나 붙임 (블록 0·1의 K, V) | **같음** (True) |
+| 맨 앞을 잘라 위치가 한 칸씩 당겨짐 | **다름** (False) |
+
+- 앞 token의 K·V를 만드는 재료는 **자기와 앞 token의 ID, 그리고 위치 번호**뿐이다. token이 붙어도 이 재료는 안 바뀐다.
+- 뒤 token이 재료에 들어가지 않게 막는 것이 **causal mask**다.
+- 위치 인코딩이 문제가 되는 건 **위치 번호가 바뀔 때**(앞을 잘라낼 때)뿐이다.
+- 우리 `generate_text_simple`은 KV cache를 구현하지 않았다. 매번 처음부터 다시 계산한다. 여기서는 **cache가 성립하는 조건**만 확인했다.
+
+---
+
+## 7. 한계
+
+- **seed:** Basic은 seed 1개, Light의 head 수 실험은 2개다.
+- **잡음:** Basic에서 head를 끄면 오히려 loss가 내려간 경우가 있었다 (−0.002). ±0.002(±0.04%) 정도는 잡음이고, Light의 head별 차이는 잡음과 비슷한 크기다.
+- **cosine 비교:** Light는 context 64, Basic은 128이다. 위치가 많으면 분포가 덜 겹치기 쉬워서 0.8 → 0.4가 전부 학습 덕분이라고 할 수 없다. head 끄기 결과가 더 믿을 만한 근거다.
+- **여러 변수가 함께 바뀜:** Light와 Basic은 층 수, head 수, vocab, 데이터 양, 학습량이 모두 다르다. "더 크고 더 학습했다"까지만 말할 수 있다.
+- **head 수 실험:** H를 바꾸면 head 폭 D = C/H도 함께 바뀐다.
+- **측정 범위:** attention 비율(QK)과 끄기 효과만 쟀다. head가 가져오는 정보(OV)는 비교하지 않았다.
+
+---
+
+## 8. 예상 질문
+
+| 질문 | 답 |
+|---|---|
+| head가 다르다는 걸 어떻게 쟀나? | attention 분포의 유사도와 엔트로피로 "다르게 생겼나"를, head 끄기로 "실제로 쓰이나"를 따로 쟀다 |
+| 그럼 head를 다르게 만들 수는 없나? | 학습 중 loss에 "head끼리 비슷하면 벌점"을 더하는 연구가 있다 (Li 외 2018). 학습이 끝난 뒤에는 weight를 기울기로만 바꿀 수 있어서, 겹치는 head를 잘라내는 것만 가능하다 |
+| GQA는 학습도 빠르게 하나? | 거의 아니다. Q head 수가 그대로라 score 계산은 같다. 이득은 생성 때 KV cache다 |
+| 위치 인코딩이 있는데 cache가 왜 되나? | 앞 token의 위치 번호는 token이 붙어도 그대로다. causal mask 때문에 뒤 token도 재료에 안 들어간다 (6절) |
+| "인도"처럼 뜻이 뒤에서 밝혀지면 cache가 틀리지 않나? | cache 없이 다시 계산해도 그 자리는 앞만 보므로 같은 값이 나온다. 뜻은 뒤 token 자리에서 가린다. 애매함은 causal 구조의 성질이고 cache와 상관없다 |
+
+---
+
+## 9. 다시 실행하기
+
+`gpt-lab-v2` 폴더에서 실행한다. `<out>`은 결과 JSON을 둘 폴더다. 그래프는 `presentation/img/`에 저장된다.
+
+```powershell
+python presentation/scripts/heads_look.py <out> light data/light_ckpt.pth
+python presentation/scripts/heads_train.py <out>
+python presentation/scripts/run_basic_long.py <out>/basic_long.json
+python presentation/scripts/heads_look.py <out> basic data/basic_ckpt_long.pth
+python presentation/scripts/heads_figures.py <out>
+python presentation/scripts/kv_check.py
 ```
 
-Day 1은 코드 없이 LLM과 GPT의 기본 개념을 공부하는 날입니다. TODO 구현은 Day 2의 BPE부터 시작합니다. 처음에는 전체 테스트가 실패하는 것이 정상입니다. 현재 Day의 TODO를 직접 구현하고 해당 테스트부터 통과시키세요.
+- `run_basic_long.py`는 GPU용 PyTorch(cu126)가 필요하다. Basic BPE vocab(`data/nsmc_bpe_vocab_basic.json`)이 있어야 하며, 처음 만들 때 CPU로 약 27분 걸렸다.
 
-모든 명령은 프로젝트 루트(`README.md`가 있는 폴더)에서 실행합니다.
-
-### Mac
-
-1. [Miniconda](https://docs.conda.io/en/latest/miniconda.html)를 설치합니다. Apple Silicon은 `arm64`, Intel Mac은 `x86_64` 설치 파일을 선택합니다.
-2. 터미널을 새로 열고 위 "빠른 시작" 명령을 순서대로 실행합니다.
-
-### Windows
-
-1. [Miniconda](https://docs.conda.io/en/latest/miniconda.html) Windows 설치 파일을 설치합니다.
-2. 시작 메뉴에서 **Anaconda Prompt (miniconda3)** 를 열고 프로젝트 폴더로 이동합니다.
-   ```bat
-   cd C:\path\to\gpt-lab-v2
-   ```
-3. 위 "빠른 시작" 명령을 순서대로 실행합니다. PowerShell에서 `conda activate`가 동작하지 않으면 `conda init powershell` 실행 후 터미널을 다시 엽니다.
-
-### Colab
-
-모델 학습에는 GPU 런타임을 권장합니다. `gpt-lab.ipynb`를 Colab에서 열고 **런타임 -> 런타임 유형 변경**에서 GPU를 선택한 뒤 맨 위 환경설정 셀을 실행하면 저장소 URL과 GitHub token을 묻습니다. 저장소 URL은 `https://github.com/USERNAME/gpt-lab-v2`처럼 입력하고, 공개 저장소라면 token 입력란에서 Enter를 누릅니다.
-
-### 데이터
-
-`python download_data.py`가 NSMC 원본을 내려받아 다음 파일을 `data/`에 만듭니다. 노트북은 파일이 없으면 자동으로 실행합니다. 생성된 데이터와 checkpoint는 `.gitignore`에 포함되어 있으므로 commit하지 않습니다.
-
-| 파일 | 용도 |
-| --- | --- |
-| `data/nsmc_lm_train.txt`, `data/nsmc_lm_val.txt` | next-token 사전 학습 텍스트 |
-| `data/nsmc_sentiment_{train,val,test}.jsonl` | 감성 분류 데이터 |
-| `data/nsmc_bpe_vocab_smoke.json`, `data/nsmc_bpe_vocab_light.json` | 제공 BPE vocabulary |
-
-## 직접 구현하는 범위
-
-| Day | 파일 | 구현 대상 |
-| ---: | --- | --- |
-| 2 | `src/bpe.py` | `get_pair_counts`, `merge_pair`, `BPETokenizer.train`의 병합 루프 |
-| 3 | `src/dataset.py` | `GPTDatasetV1.__init__`의 슬라이딩 윈도 루프 |
-| 4 | `src/attention_practice.py` | `scaled_dot_product_attention` (Day 5에서 재사용) |
-| 5 | `src/attention.py` | `MultiHeadAttention.forward` |
-| 6 | `src/model.py` | `LayerNorm.forward`, `FeedForward.__init__`의 `self.layers`, `TransformerBlock.forward` |
-| 7 | `src/model.py` | `GPTModel.forward`, `generate_text_simple` |
-| 7 | `src/train.py` | `calc_loss_batch` |
-| 8 | `src/finetune.py` | `prepare_for_classification`, `last_token_logits` |
-
-이름과 구조는 교재 코드(`GPTDatasetV1`, `MultiHeadAttention`, `GPTModel`, `train_model_simple`, `train_classifier_simple` 등)를 따릅니다. BPE의 특수 token·encode·decode·save·load, `create_dataloader_v1`, 각 모듈의 생성자, GELU, `train_model_simple`·평가·checkpoint·sampling(`src/train.py`), 감성 데이터셋과 `train_classifier_simple`(`src/finetune.py`), 실행 규모별 설정(`src/configs.py`)은 제공됩니다. 제공 코드를 다시 작성할 필요는 없지만 핵심 함수가 어디서 호출되는지는 읽어야 합니다.
-
-TODO의 docstring에는 입력·출력 shape, 지켜야 할 조건, 자주 하는 실수가 있습니다. 그것만으로 막히면 `HINTS.md`의 힌트를 1단계부터 하나씩 여세요. 몇 단계 힌트를 사용했는지 `REPORT.md`의 "참고와 AI 사용"에 기록합니다.
-
-## Day별 진행
-
-Day는 학습 순서를 구분하는 이름입니다. 현재 Day의 테스트와 개념 질문을 확인했다면 날짜를 기다리지 말고 다음 Day로 진행하세요.
-
-각 Day의 TODO를 작성하기 전에 교재 『밑바닥부터 만들면서 배우는 LLM』의 해당 범위를 먼저 읽습니다. 읽을 범위와 교재와 다른 점은 과제 문서의 각 Day 절에 있습니다.
-
-| Day | 주제 | 먼저 읽을 교재 | 확인 명령 |
-| ---: | --- | --- | --- |
-| 1 | LLM과 GPT 기본 개념 (코드 없음) | 1장 전체(1.1~1.8) | `python tools/selfcheck.py --day 1` |
-| 2 | byte-level BPE | 2.1~2.5 | `python tools/selfcheck.py --day 2` |
-| 3 | Next-token Dataset과 Embedding | 2.6~2.8 | `python tools/selfcheck.py --day 3` |
-| 4 | Single-head Attention | 3.1~3.4, 3.5.1 | `python tools/selfcheck.py --day 4` |
-| 5 | Causal Multi-Head Attention | 3.5.2~3.5.3, 3.6 | `python tools/selfcheck.py --day 5` |
-| 6 | LayerNorm, FeedForward, TransformerBlock | 4.1~4.5 | `python tools/selfcheck.py --day 6` |
-| 7 | GPTModel, loss, greedy generation, Smoke 실행 | 4.6~4.7, 5.1.1~5.1.3, 5.2, 5.4 | `python tools/selfcheck.py --day 7 --trace` |
-| 8 | 감성 분류 head, Light 실행, 여건에 따른 Basic 확장 | 6.1~6.3, 6.5~6.7 | `python tools/selfcheck.py --day 8` |
-
-Day 1의 교재 1장 읽기 안내와 참고 자료(영상, 인터랙티브 시각화, 한국어 자료)는 과제 문서 7.1절에 있습니다. 모든 Day를 마치면 `python tools/selfcheck.py --all`로 전체 테스트를 확인하고 `REPORT.md`를 완성합니다.
-
-실행 규모는 Unit -> Smoke -> Light -> Basic 순서로 넓힙니다. 설정은 `src/configs.py`에 있으며, tokenizer와 모델의 vocabulary 크기가 같은지 `assert_vocab_match`로 확인합니다.
-
-| 규모 | 데이터·설정 | 진행 기준 |
-| --- | --- | --- |
-| Smoke | 5천 자, vocab 300, context 32 | 반드시 실행 |
-| Light | 10만 자, vocab 1000, context 64 | Smoke 통과 후 이어서 실행 |
-| Basic | 사전 학습 텍스트 전체(약 140만 자), vocab 3000, context 128 | 여건이 허락하는 범위까지 실행 |
-
-## AI 활용
-
-AI는 개념 이해, PyTorch API 확인, 자신이 작성한 코드의 오류 메시지 해석에 사용할 수 있습니다. TODO 함수 전체 구현이나 테스트 정답 코드를 생성해 붙여 넣는 용도로 사용하지 않습니다. 받은 설명은 작은 tensor, 테스트, PyTorch 공식 동작 중 하나로 직접 검증하고 `REPORT.md`에 기록합니다.
-
-## 완료 기준
-
-```bash
-python tools/selfcheck.py --all
-```
-
-- 직접 구현 대상 TODO 완성과 전체 테스트 통과
-- Smoke 실행 후 Light, 가능한 범위의 Basic 실행과 결과 기록
-- BPE, embedding, causal self-attention, TransformerBlock, next-token loss, autoregressive generation, classification의 역할을 코드 없이 설명
-- `REPORT.md`와 AI·참고 기록 작성
-
-자연스러운 생성 결과, 높은 분류 정확도, 하이퍼파라미터 탐색 결과는 완료 기준이 아닙니다.
+**참고 문헌**
+- Vaswani 외, "Attention Is All You Need", 2017
+- Michel 외, "Are Sixteen Heads Really Better than One?", NeurIPS 2019
+- Voita 외, "Analyzing Multi-Head Self-Attention", ACL 2019
+- Li 외, "Multi-Head Attention with Disagreement Regularization", EMNLP 2018
+- Shazeer, "Fast Transformer Decoding: One Write-Head is All You Need" (MQA), 2019
+- Ainslie 외, "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints", 2023
+- Elhage 외, "A Mathematical Framework for Transformer Circuits", Anthropic 2021
