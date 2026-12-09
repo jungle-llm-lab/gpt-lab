@@ -32,12 +32,20 @@ head가 다르면 **specialization**(기능 분화), 겹치면 **redundancy**(�
 
 | 측정 | 방법 | 보는 것 |
 |---|---|---|
-| ① attention 보기 | 같은 예문에서 head별 attention 행렬을 나란히 그림 | 눈으로 보이는 차이 |
-| ② 패턴 요약 | val 글 전체에서 head별 엔트로피(고르게 퍼진 정도), head끼리 attention 분포의 cosine 유사도 | QK가 얼마나 다른가 |
-| ③ head 끄기 (ablation) | head 하나의 출력을 0으로 만들고 val loss가 얼마나 오르는지 | 그 head가 실제로 쓰이는가 |
-| ④ head 수 바꾸기 | Light에서 `n_heads`만 1·2·4·8로 바꿔 학습 (C=128 고정) | head가 많으면 좋아지는가 |
+| ① head 끄기 | head 하나의 출력을 0으로 만들고 val loss가 몇 % 오르는지 | 그 head가 **실제로 쓰이나** |
+| ② 같은 곳을 보나 | 두 head가 같은 token에 비율을 얼마나 함께 주는지 (cosine 유사도) | head끼리 **겹치나** |
+| ③ attention 그림 | 같은 예문에서 head별 attention 행렬을 나란히 그림 | 눈으로 보이는 차이 |
+| ④ head 수 바꾸기 | Light에서 `n_heads`만 1·2·4·8로 바꿔 학습 (C=128 고정) | head가 많으면 좋아지나 |
 
-②는 "다르게 생겼나"만 본다. 다르게 생겨도 둘 다 쓸모없을 수 있으니 ③으로 "실제로 쓰이나"를 따로 본다.
+**②를 그림으로 보면:**
+
+![유사도를 재는 방법](presentation/img/cosine_explained.png)
+
+- 같은 token("다")이 앞을 볼 때, head 1과 head 3은 둘 다 "재미있"에 몰린다 → 유사도 **0.97**
+- head 1과 head 5는 서로 다른 token("재미있" / "고")을 본다 → 유사도 **0.02**
+- 이것을 모든 위치, 모든 head 쌍에 대해 평균하면 Light **0.77**, Basic **0.41**이다.
+
+②는 "다르게 생겼나"만 본다. 다르게 생겨도 둘 다 쓸모없을 수 있으니 ①로 "실제로 쓰이나"를 따로 본다.
 
 **비교한 모델**
 
@@ -52,24 +60,28 @@ vocab 크기가 달라 두 모델의 loss 숫자는 직접 비교하지 않는�
 
 ---
 
-## 3. 결과 A: Light에서는 head가 겹쳤다
+## 3. 결과: Light는 겹치고, Basic은 마지막 블록에서 갈렸다
 
-![Light 예문 attention](presentation/img/heads_attention.png)
+![Light vs Basic 나란히 비교](presentation/img/heads_side_by_side.png)
 
-예문 하나에서는 head마다 조금 달라 보인다.
+| 핵심 지표 | Light (덜 학습) | Basic (더 학습) |
+|---|---|---|
+| head 하나 끄기, 가장 큰 영향 | +0.06% (잡음 ±0.04%와 비슷) | **+0.23%** (block 3 · head 5) |
+| 같은 블록 안 head 중요도 차이 | 거의 없음 | block 3에서 **약 7배** (+0.03% ~ +0.23%) |
+| 블록 attention 전체 끄기 | +0.26%, +0.12% | 앞 블록 −0.03% ~ +0.21%, **block 3: +0.81%** |
+| head끼리 평균 유사도 | **0.77** (많이 겹침) | **0.41** |
 
-![Light head 끄기와 엔트로피](presentation/img/heads_ablation.png)
+- **Light:** head를 꺼도, 블록의 attention을 통째로 꺼도 loss가 거의 안 오른다. head가 겹치는 것보다 먼저, **이 모델은 attention 자체를 거의 쓰지 않는다.**
+- **Basic:** 앞 블록은 여전히 attention을 거의 안 쓰지만, **마지막 블록에서는 중요한 head와 덜 중요한 head가 갈린다.**
+- **그림 아래쪽 (Basic block 3):** head 1·3은 "재미있" 뒤의 token들이 거의 다 "재미있"을 본다. 감성을 가르는 단어를 붙잡는 것처럼 보인다. 예문 하나에서 본 것이라 "그렇게 보인다"까지만 말한다.
 
-하지만 val 전체로 재면 거의 같다.
-- 엔트로피 3.08~3.14. 앞 token을 모두 똑같이 볼 때가 3.26이다. **거의 고르게 퍼져서 본다.**
-- head끼리 attention 유사도(cosine) 0.70~0.83. **많이 겹친다.**
-- head 하나를 끄면 val loss +0.000~+0.003. **블록의 attention 전체를 꺼도 +0.014**밖에 안 오른다.
+→ 더 학습하면 **attention이 실제로 쓰이기 시작하고, 쓰이는 곳에서 head의 역할이 갈린다.** 다름은 구조가 아니라 학습이 만든다.
 
-→ head가 겹치는 것보다 먼저, **이 모델은 attention 자체를 거의 쓰지 않는다.** 지금 token만 보고 다음 token을 맞히는 수준에 가깝다.
+---
 
-![n_heads 통제 실험](presentation/img/heads_count.png)
+## 4. head 수만 바꾸면? (Light)
 
-| H (head 폭 D) | seed 42 | seed 0 | 평균 |
+| H (head 폭 D) | seed 42 | seed 0 | 평균 val loss |
 |---|---|---|---|
 | 1 (128) | 5.4165 | 5.4646 | 5.441 |
 | 2 (64) | 5.4105 | 5.4627 | 5.437 |
@@ -78,28 +90,6 @@ vocab 크기가 달라 두 모델의 loss 숫자는 직접 비교하지 않는�
 
 - parameter 수는 모두 같다 (660,224). head를 나눠도 weight 크기는 그대로다.
 - head 수에 따른 차이(0.01)가 seed에 따른 차이(0.05)보다 5배 작다. **차이 없음**으로 본다.
-
----
-
-## 4. 결과 B: Basic에서는 마지막 블록부터 갈렸다
-
-![Light vs Basic 비교](presentation/img/heads_compare.png)
-
-| | Light | Basic |
-|---|---|---|
-| 블록의 attention 전체 끄기 | 블록 0: 0.3%, 블록 1: 0.1% | 블록 0~2: 0%·0.1%·0.2%, **블록 3: 0.8%** |
-| head 하나 끄기, 가장 큰 영향 | +0.003 | **블록 3 head 5: +0.013** |
-| 같은 블록 안 head 차이 | 거의 없음 | 블록 3에서 +0.002 ~ +0.013, **약 7배** |
-| 엔트로피 ÷ 균등 분포 | 약 0.95 | 앞 블록 약 0.86, 블록 3은 0.75~0.83 |
-| head끼리 cosine | 0.73~0.80 | 0.39~0.42 |
-
-![Basic 예문 attention](presentation/img/heads_attention_basic.png)
-
-- **블록 3의 head 1·3:** "재미있" 뒤의 token들이 거의 다 "재미있"을 본다. 감성을 가르는 단어를 계속 붙잡는 것처럼 보인다.
-- **블록 0:** 자기 자신이나 바로 앞 token에 강하게 몰리는 head가 여럿 있다.
-- 예문 하나에서 본 것이라 "그렇게 보인다"까지만 말한다.
-
-→ 더 학습하면 **attention이 실제로 쓰이기 시작하고, 쓰이는 곳(마지막 블록)에서 head의 중요도가 갈린다.** 다름은 구조가 아니라 학습이 만든다.
 
 ---
 
@@ -148,7 +138,7 @@ vocab 크기가 달라 두 모델의 loss 숫자는 직접 비교하지 않는�
 ## 7. 한계
 
 - **seed:** Basic은 seed 1개, Light의 head 수 실험은 2개다.
-- **잡음:** Basic에서 head를 끄면 오히려 loss가 내려간 경우가 있었다 (−0.002). ±0.002 정도는 잡음이고, Light의 head별 차이는 그 안에 있다.
+- **잡음:** Basic에서 head를 끄면 오히려 loss가 내려간 경우가 있었다 (−0.002). ±0.002(±0.04%) 정도는 잡음이고, Light의 head별 차이는 잡음과 비슷한 크기다.
 - **cosine 비교:** Light는 context 64, Basic은 128이다. 위치가 많으면 분포가 덜 겹치기 쉬워서 0.8 → 0.4가 전부 학습 덕분이라고 할 수 없다. head 끄기 결과가 더 믿을 만한 근거다.
 - **여러 변수가 함께 바뀜:** Light와 Basic은 층 수, head 수, vocab, 데이터 양, 학습량이 모두 다르다. "더 크고 더 학습했다"까지만 말할 수 있다.
 - **head 수 실험:** H를 바꾸면 head 폭 D = C/H도 함께 바뀐다.
@@ -170,15 +160,14 @@ vocab 크기가 달라 두 모델의 loss 숫자는 직접 비교하지 않는�
 
 ## 9. 다시 실행하기
 
-`gpt-lab-v2` 폴더에서 실행한다. `<out>`은 결과 JSON을 둘 폴더다. 그래프는 `data/`에 저장된다.
+`gpt-lab-v2` 폴더에서 실행한다. `<out>`은 결과 JSON을 둘 폴더다. 그래프는 `presentation/img/`에 저장된다.
 
 ```powershell
 python presentation/scripts/heads_look.py <out> light data/light_ckpt.pth
 python presentation/scripts/heads_train.py <out>
-python presentation/scripts/heads_plot.py <out>
 python presentation/scripts/run_basic_long.py <out>/basic_long.json
 python presentation/scripts/heads_look.py <out> basic data/basic_ckpt_long.pth
-python presentation/scripts/heads_compare.py <out>
+python presentation/scripts/heads_figures.py <out>
 python presentation/scripts/kv_check.py
 ```
 
