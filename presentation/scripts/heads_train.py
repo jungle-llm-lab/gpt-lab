@@ -1,4 +1,4 @@
-# 실험 3: Light 설정에서 n_heads만 1·2·4·8로 바꾼 통제 실험 (seed 2개). gpt-lab-v2 폴더에서 실행.
+# 실험 3: Light 설정에서 n_heads만 1·2·4·8로 바꾼 통제 실험 (seed 2개). 저장소 루트에서 실행.
 # 고정: 데이터 10만 자, tokenizer, C=128(그래서 head 폭 D=C/H는 같이 바뀜), 층 2, lr, epoch 5, batch 8, context 64
 import sys, time, json, torch
 from pathlib import Path

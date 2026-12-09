@@ -1,4 +1,4 @@
-# 노트북 Basic 셀(52)을 그대로 옮긴 것. gpt-lab-v2 폴더에서 GPU venv의 python으로 실행.
+# 노트북 Basic 셀(52)에서 epoch만 20으로 늘리고, val loss가 가장 낮은 epoch를 data/basic_ckpt_long.pth로 저장. 저장소 루트에서 GPU용 python으로 실행.
 import sys, time, torch
 from pathlib import Path
 sys.path.insert(0, "src")
