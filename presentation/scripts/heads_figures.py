@@ -45,10 +45,10 @@ for col, n in enumerate(M):
     for b in range(L):
         mid = b * (H + 1) + (H - 1) / 2
         ax.text(mid, -0.045, f"block {b}", ha="center", fontsize=9, color=INK2)
-        ax.text(mid, 0.19, f"블록 전체 끄면\n{allb[b]['pct']:+.2f}%", ha="center", fontsize=8,
+        ax.text(mid, 0.19, f"블록 전체 0으로\n{allb[b]['pct']:+.2f}%", ha="center", fontsize=8,
                 color=INK if b == big else INK2, fontweight="bold" if b == big else "normal")
-    ax.set(ylim=(-0.055, 0.245), xticks=[], title=f"{M[n]['title']} · attention 전부 끄면 {d['all_off']['pct']:+.2f}%")
-    ax.set_ylabel("head 하나를 끄면 loss 증가 (%)" if col == 0 else "")
+    ax.set(ylim=(-0.055, 0.245), xticks=[], title=f"{M[n]['title']} · 모든 head 0으로 {d['all_off']['pct']:+.2f}%")
+    ax.set_ylabel("head 하나를 0으로 바꾸면 loss 증가 (%)" if col == 0 else "")
     ax.grid(axis="y", color=GRID, zorder=0); ax.spines["bottom"].set_visible(False)
     ax.axhline(0, color=INK2, lw=0.8)
 
@@ -67,7 +67,7 @@ for col, n in enumerate(M):
         for s in a.spines.values(): s.set_visible(h == best_h); s.set_color(INK); s.set_linewidth(2)
     fig.text(0.29 if col == 0 else 0.71, 0.455, f"마지막 블록(block {b})의 attention · 행 = 보는 token, 열 = 보이는 token",
              ha="center", fontsize=9, color=INK2)
-fig.suptitle("head를 하나씩 꺼 보면: Light는 모든 head가 조금씩 비슷하게, Basic은 마지막 블록의 일부 head에 몰려 쓰인다", fontsize=13, y=0.98)
+fig.suptitle("학습이 끝난 모델에서 평가할 때만 head 출력을 0으로 바꿔 보면: Light는 고르게 조금씩, Basic은 마지막 블록의 일부 head에 몰려 있다", fontsize=12, y=0.98)
 fig.savefig(OUT / "heads_side_by_side.png", dpi=150, bbox_inches="tight")
 
 # ---------------- 그림 2: cosine 유사도를 직관적으로 ----------------
