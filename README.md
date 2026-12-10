@@ -94,7 +94,7 @@ K·V:     0   1   2   3             K·V:       0       1
 | **GQA** | H개 | G개 (그룹마다 1세트) |
 | MQA | H개 | 1개 |
 
-- 실제 모델(Llama 2 70B, Llama 3, Mistral 등)은 **처음부터 GQA로 학습**하고, **번호 순서로** 묶는다.
+- 실제 모델은 **처음부터 GQA로 학습**하고, **번호 순서로** 묶는다. 예: OpenAI가 weight를 공개한 **gpt-oss-120b**는 층마다 Q head 64개, **K·V head 8개**다 (Q head 8개가 K·V 한 세트를 같이 씀). Llama 2 70B, Llama 3, Mistral도 GQA를 쓴다.
 - 이미 학습된 MHA 모델은 그룹 안 K·V weight를 **평균해 합친 뒤** 짧게 추가 학습한다 (원래 사전학습의 약 5%).
 
 > **그런데 왜 하필 K·V를 줄일까? 생성할 때 저장하는 게 K·V이기 때문이다.**
@@ -113,12 +113,18 @@ K·V:     0   1   2   3             K·V:       0       1
 - 앞 token의 K·V가 안 바뀌는 이유: **causal mask** 때문에 뒤 token이 앞 token에 영향을 주지 않는다. 우리 모델에서도 확인했다 (`presentation/scripts/kv_check.py`: token을 붙이면 앞 K·V가 같고, 앞을 잘라 위치가 당겨지면 달라진다).
 - **상자 크기는 K·V head 수에 비례한다.** GQA로 카드 세트가 줄면 상자도 그만큼 작아진다.
 
-| Llama 2 70B, 대화 하나 4,096 token | K·V head | KV cache |
-|---|:---:|:---:|
-| MHA였다면 | 64 | 약 10.7GB |
-| GQA (실제) | 8 | 약 **1.3GB** |
+| gpt-oss-120b (36층, head 폭 64, 16bit), 대화 하나 4,096 token | K·V head | token 하나당 | 대화 하나 |
+|---|:---:|:---:|:---:|
+| MHA였다면 | 64 | 576KB | 약 2.4GB |
+| GQA (실제) | 8 | 72KB | 약 **0.3GB** |
 
-같은 GPU로 더 많은 대화를, 더 긴 글을 처리할 수 있다.
+```text
+KV cache = 2(K와 V) × 36층 × K·V head 수 × 64 × 2byte × token 수
+```
+
+대화 하나에 드는 공간이 1/8이 되니, 같은 메모리에 대화를 8배 담거나 8배 긴 글을 처리할 수 있다.
+
+<sub>위 계산은 모든 층이 문맥 전체를 저장한다고 본 값이다. gpt-oss는 층 절반이 앞 128 token만 보는 구조라 실제 cache는 이보다 더 작다.</sub>
 
 > GQA는 학습할 때는 거의 이득이 없다. 이득은 **생성할 때 KV cache에서만** 나온다.
 
@@ -198,5 +204,6 @@ python presentation/scripts/kv_check.py
 - Voita 외, "Analyzing Multi-Head Self-Attention", ACL 2019
 - Shazeer, "Fast Transformer Decoding: One Write-Head is All You Need" (MQA), 2019
 - Ainslie 외, "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints", 2023
+- OpenAI, "gpt-oss-120b & gpt-oss-20b Model Card", 2025 (층마다 Q head 64개, K·V head 8개의 GQA)
 - Chen 외, "Optimised Grouped-Query Attention Mechanism for Transformers" (AsymGQA), arXiv 2406.14963, 2024
 - Jin 외, "Align Attention Heads Before Merging Them: An Effective Way for Converting MHA to GQA", arXiv 2412.20677, 2024
